@@ -10,15 +10,15 @@ export default defineConfig({
         rewrite: (path) => path.replace(/^\/api\/multimedia/, '')
       }
     }
+  },
+  build: {
+    lib: {
+      entry: {
+        'herb-conn': 'src/herbconn.js',
+        // 'second-widget': 'src/second-widget.js'
+      },
+      formats: ['es'], 
+      fileName: (format, entryName) => `${entryName}.${format}.js`
+    }
   }
-  // build: {
-  //   lib: {
-  //     entry: {
-  //       'herb-conn': 'src/herbconn.js',
-  //       // 'second-widget': 'src/second-widget.js'
-  //     },
-  //     formats: ['es'], 
-  //     fileName: (format, entryName) => `${entryName}.${format}.js`
-  //   }
-  // }
 });
