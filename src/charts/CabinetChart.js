@@ -1,6 +1,6 @@
 import * as d3 from "d3";
-import { NATURE_ORDER, CABINET_PADDING } from "../constants.js";
-import { clamp, safeNum, getGridSpan } from "../utils.js";
+import { NATURE_ORDER } from "../constants.js";
+import { safeNum, getGridSpan } from "../utils.js";
 
 function packCabinetGrid(children, boxX, boxY, availW, availH, minVal, maxVal, gap = 2.4) {
   if (!children?.length) return;
@@ -70,12 +70,13 @@ function packCabinetGrid(children, boxX, boxY, availW, availH, minVal, maxVal, g
   const packedWidth = Math.max(0, cols * cell - effectiveGap);
   const packedHeight = Math.max(0, maxRow * cell - effectiveGap);
 
+  // Center the square block strictly inside the cabinet's inner drawer cavity
   const offsetX = boxX + (availW - packedWidth) * 0.5;
   const offsetY = boxY + (availH - packedHeight) * 0.5;
 
   children.forEach((child, i) => {
     const { r, c, k } = placements[i];
-    const side = Math.max(5, k * cell - effectiveGap);
+    const side = Math.max(4, k * cell - effectiveGap);
     child.cabX0 = child.x0 = offsetX + c * cell;
     child.cabY0 = child.y0 = offsetY + r * cell;
     child.x1 = child.x0 + side;
@@ -100,11 +101,12 @@ export function CabinetChart() {
   let cabinetBounds = { x: 0, y: 0, width: 0, height: 0 };
   let backdropBox = { x: 0, y: 0, width: 0, height: 0 };
 
-  function build(herbs, stageWidth, stageHeight, minVal, maxVal, bkAspect = 1.45) {
+  function build(herbs, stageWidth, stageHeight, minVal, maxVal) {
     width = Math.max(320, safeNum(stageWidth, 960));
     height = Math.max(280, safeNum(stageHeight, 560));
 
-    const safeAspect = Number.isFinite(bkAspect) && bkAspect > 0.2 ? bkAspect : 1.45;
+    // Fixed 3:2 aspect ratio for tradi_cab_bk.png
+    const safeAspect = 3 / 2;
     let bkW = width;
     let bkH = bkW / safeAspect;
     if (bkH > height) {
@@ -115,11 +117,16 @@ export function CabinetChart() {
     const bkY = (height - bkH) * 0.5;
     backdropBox = { x: bkX, y: bkY, width: bkW, height: bkH };
 
-    const pad = clamp(Math.min(bkW, bkH) * 0.11, 20, CABINET_PADDING);
-    const innerX = bkX + pad;
-    const innerY = bkY + pad;
-    const innerW = Math.max(160, bkW - pad * 2);
-    const innerH = Math.max(150, bkH - pad * 4 - 5);
+    // Proportional frame insets so the square grid is always smaller than the cabinet image
+    // and sits cleanly inside the wooden cabinet border, top cornice, and bottom stand/legs
+    const insetX = bkW * 0.105;
+    const insetTop = bkH * 0.115;
+    const insetBottom = bkH * 0.175;
+
+    const innerX = bkX + insetX;
+    const innerY = bkY + insetTop;
+    const innerW = Math.max(120, bkW - insetX * 2);
+    const innerH = Math.max(100, bkH - insetTop - insetBottom);
 
     const root = d3
       .hierarchy({ name: "baizigui", children: herbs })

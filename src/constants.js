@@ -4,13 +4,14 @@ const REMOTE_BASE =
   "https://multimedia.scmp.com/infographics/news/hong-kong/article/3369407/canton_herbal_tea";
 
 export const URLS = {
-  csv: `${REMOTE_BASE}/data/raw_dt_full.csv`,
+  csv: `${REMOTE_BASE}/data/raw_dt_full_sim.csv`,
   herbRoot: `${REMOTE_BASE}/image/herb/`,
   teaRoot: `${REMOTE_BASE}/image/tea/`,
   defaultHerb: `${REMOTE_BASE}/image/herb/herb_dft.png`,
   defaultTea: `${REMOTE_BASE}/image/tea/tea_dft.png`,
   cabBk: `${REMOTE_BASE}/image/tradi_cab_bk.png`,
   cabSqr: `${REMOTE_BASE}/image/cab_sqr.png`,
+  bkTxt: `${REMOTE_BASE}/image/bk_txt.png`, 
 };
 
 export const CABINET_PADDING = 32;
@@ -49,21 +50,14 @@ export const FLAVOR_ORDER = ["sour", "sweet", "bitter", "pungent", "salty"];
 export const HIGHLIGHT_FLAVORS = new Set(["sweet", "bitter"]);
 
 export const GOLDEN_ANGLE = 2.399963229728653;
-export const MAX_MORPH_P = 7;
+export const MAX_MORPH_P = 5;
 
 export const PHASE_TO_BOX_ID = {
-  f1_top: "frame1TopBox",
-  f_tealist_top: "frameTeaListTopBox",
   between_cloud_cabinet: "frameBetweenFlavorCabinetBox",
-  between_cloud_cabinet_2: "frameBetweenFlavorCabinetExtraBox",
   f3_top: "frame3TopBox",
   f3_top20: "frame3Top20Box",
-  f3_between_20_1: "frame3Between20And1Box",
   f3_top1: "frame3Top1Box",
-  between_cabinet_flavor: "frameBetweenCabinetFlavorBox",
   f2_top: "frame2TopBox",
-  f2_mid_1: "frame2Mid1Box",
-  f2_mid_2: "frame2Mid2Box",
   f2_sweet_bitter: "frame2SweetBitterBox",
   f4_top: "frame4TopBox",
   f4_tea_141: "frame4Tea141Box",
@@ -71,22 +65,15 @@ export const PHASE_TO_BOX_ID = {
   between_network_donut: "frameBetweenNetworkDonutBox",
   f5_top: "frame5TopBox",
   f5_tea_141: "frame5Tea141Box",
-  f5_extra_1: "frame5Extra1Box",
-  f5_extra_2: "frame5Extra2Box",
   between_donut_ribbon: "frameBetweenDonutRibbonBox",
   f6_top: "frame6TopBox",
-  f6_extra_1: "frame6Extra1Box",
-  f6_extra_2: "frame6Extra2Box",
-  f6_extra_3: "frame6Extra3Box",
 };
 
 export const STAGE_WINDOWS = [
-  { name: "intro", min: -0.1, max: 0.25 },
-  { name: "teaList", min: 0.75, max: 1.25 },
-  { name: "cabinetPlain", min: 1.75, max: 2.25 },
-  { name: "cabinet", min: 2.75, max: 3.25 },
-  { name: "flavor", min: 3.75, max: 4.25 },
-  { name: "network", min: 4.75, max: 5.25 },
-  { name: "beeswarm", min: 5.75, max: 6.25 },
-  { name: "ridgeline", min: 6.75, max: 7.1 },
+  { name: "cabinetPlain", min: -0.1, max: 0.25 },
+  { name: "network",      min: 0.75, max: 1.25 },
+  { name: "flavor",       min: 1.75, max: 2.25 },
+  { name: "cabinet",      min: 2.75, max: 3.25 },
+  { name: "beeswarm",     min: 3.75, max: 4.25 },
+  { name: "ridgeline",    min: 4.75, max: 5.15 },
 ];

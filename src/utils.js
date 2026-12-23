@@ -575,29 +575,25 @@ export function resolveStepHighlightSets(phase, state) {
 }
 
 export function interpolateStageSize(p, charts) {
-  const { intro, teaList, cabinet, flavor, network, beeswarm, ridgeline } = charts;
+  const { cabinet, network, flavor, beeswarm, ridgeline } = charts;
   const stopsW = [
-    intro.width,
-    teaList.width,
     cabinet.width,
-    cabinet.width,
+    cabinet.width, // Frame 2 stays anchored to cabinet size
     flavor.width,
-    network.width,
+    cabinet.width,
     beeswarm.width,
     ridgeline.width,
   ];
   const stopsH = [
-    intro.height,
-    teaList.height,
     cabinet.height,
     cabinet.height,
     flavor.height,
-    network.height,
+    cabinet.height,
     beeswarm.height,
     ridgeline.height,
   ];
 
-  const idx = clamp(Math.floor(p), 0, 6);
+  const idx = clamp(Math.floor(p), 0, 4);
   const t = clamp(p - idx, 0, 1);
   const width = lerp(stopsW[idx], stopsW[idx + 1], t);
   const height = lerp(stopsH[idx], stopsH[idx + 1], t);
@@ -605,44 +601,15 @@ export function interpolateStageSize(p, charts) {
   return { width, height, cabinetShiftX: (width - cabinet.width) * 0.5 };
 }
 
-export function interpolateTeaCenter(p, teaNode, charts) {
-  const bPos = charts.beeswarm.getTeaPos(teaNode.key) || teaNode;
-  const rPos = charts.ridgeline.getTeaPos(teaNode.key) || bPos;
-
-  const pts = [teaNode, bPos, rPos];
-  const shifted = clamp(p - 5, 0, 2);
-  const seg = clamp(Math.floor(Math.min(shifted, 1.999)), 0, 1);
-  const t = clamp(shifted - seg, 0, 1);
-
-  return {
-    x: lerp(pts[seg].x, pts[seg + 1].x, t),
-    y: lerp(pts[seg].y, pts[seg + 1].y, t),
-    r: lerp(pts[seg].r, pts[seg + 1].r, t),
-  };
-}
-
-/**
- * Piecewise herb box interpolation across stops:
- * 0 (Intro: uniform larger photo circle)
- * -> 1 (Free Cloud: uniform larger photo circle)
- * -> 2 (Cabinet Plain: 1x1..4x4 frequency-encoded squares!)
- * -> 3 (Cabinet Colored: 1x1..4x4 frequency-encoded squares!)
- * -> 4 (Flavor Bricks: 1x1..4x4 frequency-encoded squares!)
- * -> 5 (Network: 1x1..4x4 frequency-encoded squares!)
- * -> 6+ (Beeswarm transition)
- */
-export function interpolateHerbBox(p, key, charts, cabinetShiftX, freeCloudBoxes) {
+export function interpolateHerbBox(p, key, charts, cabinetShiftX) {
   const rawCab = charts.cabinet.getHerbBox(key);
   const bCab = { x0: rawCab.x0 + cabinetShiftX, y0: rawCab.y0, side: rawCab.side };
   const bFlavor = charts.flavor.getHerbBox(key) || bCab;
-  const bFree = freeCloudBoxes?.get(key) || bCab;
-  const introBox = charts.intro.getHerbBox(key);
-  const bIntro = introBox || bFree;
-  const bNet = charts.network.getHerbBox(key) || bFlavor;
-  const bBee = charts.beeswarm.getHerbBox(key) || bNet;
+  const bBee = charts.beeswarm.getHerbBox(key) || bFlavor;
 
-  const boxes = [bIntro, bFree, bCab, bCab, bFlavor, bNet, bBee];
-  const seg = clamp(Math.floor(Math.min(p, 5.999)), 0, 5);
+  // 0: freq cabinet -> 1: circle network (cabinet squares stay in place) -> 2: flavor -> 3: nature cabinet -> 4..5: donut
+  const boxes = [bCab, bCab, bFlavor, bFlavor, bBee, bBee];
+  const seg = clamp(Math.floor(Math.min(p, 4.999)), 0, 4);
   const t = clamp(p - seg, 0, 1);
   const from = boxes[seg];
   const to = boxes[seg + 1];
@@ -651,7 +618,28 @@ export function interpolateHerbBox(p, key, charts, cabinetShiftX, freeCloudBoxes
     x0: lerp(from.x0, to.x0, t),
     y0: lerp(from.y0, to.y0, t),
     side: lerp(from.side, to.side, t),
-    introBox,
-    isFeaturedInIntro: Boolean(introBox),
+    introBox: null,
+    isFeaturedInIntro: false,
+  };
+}
+
+export function interpolateTeaCenter(p, teaNode, charts) {
+  const bPos = charts.beeswarm.getTeaPos(teaNode.key) || teaNode;
+  const rPos = charts.ridgeline.getTeaPos(teaNode.key) || bPos;
+
+  if (p <= 4) {
+    const t = clamp((p - 1) / 3, 0, 1);
+    return {
+      x: lerp(teaNode.x, bPos.x, t),
+      y: lerp(teaNode.y, bPos.y, t),
+      r: lerp(teaNode.r, bPos.r, t),
+    };
+  }
+
+  const t = clamp(p - 4, 0, 1);
+  return {
+    x: lerp(bPos.x, rPos.x, t),
+    y: lerp(bPos.y, rPos.y, t),
+    r: lerp(bPos.r, rPos.r, t),
   };
 }

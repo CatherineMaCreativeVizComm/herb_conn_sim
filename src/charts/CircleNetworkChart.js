@@ -15,7 +15,7 @@ export function CircleNetworkChart({ linksLayer }) {
   let activeHerbTeaAnchors = null;
   let lastHerbCenters = null;
 
-  function computeFlavorNetworkLayout(leaves, teas, flavorChart, carouselBottomY) {
+  function computeFlavorNetworkLayout(leaves, teas, cabinetChart, carouselBottomY) {
     herbBoxByKey.clear();
     teaByKey.clear();
 
@@ -27,10 +27,10 @@ export function CircleNetworkChart({ linksLayer }) {
 
     const rawBoxes = list.map((leaf) => {
       const key = leaf.data.englat;
-      const fb = flavorChart?.getHerbBox?.(key);
-      const side = safeNum(fb?.side, safeNum(leaf.cabSide, 14));
-      const x0 = safeNum(fb?.x0, safeNum(leaf.cabX0, 0));
-      const y0 = safeNum(fb?.y0, safeNum(leaf.cabY0, 0));
+      const cb = cabinetChart?.getHerbBox?.(key);
+      const side = safeNum(cb?.side, safeNum(leaf.cabSide, 14));
+      const x0 = safeNum(cb?.x0, safeNum(leaf.cabX0, 0));
+      const y0 = safeNum(cb?.y0, safeNum(leaf.cabY0, 0));
       return { key, x0, y0, side };
     });
 
@@ -44,11 +44,10 @@ export function CircleNetworkChart({ linksLayer }) {
     const origCx = (minX + maxX) * 0.5;
     const origCy = (minY + maxY) * 0.5;
 
-    const topClearY = carouselBottomY + 18;
-    const availH = Math.max(160, height - topClearY - 12);
-    const availW = Math.max(240, width - 32);
+    const topClearY = carouselBottomY + 22;
+    const availH = Math.max(200, height - topClearY - 12);
+    const availW = Math.max(260, width - 36);
 
-    // Rigid proportional fit: preserves relative 1x1..4x4 square sizes & spacing
     const scale = Math.min(1, availW / srcW, availH / srcH);
     const targetCx = width * 0.5;
     const targetCy = topClearY + availH * 0.5;
@@ -85,6 +84,7 @@ export function CircleNetworkChart({ linksLayer }) {
   }
 
   function renderConnectionPaths() {
+    if (!linksLayer) return;
     let activeLinks = [];
 
     if (activeTeaKey && activeAnchor) {
@@ -148,11 +148,11 @@ export function CircleNetworkChart({ linksLayer }) {
     linksLayer?.selectAll("path.tea-herb-link").remove();
   }
 
-  function build(leaves, teas, stageWidth, stageHeight, carouselBottomY = 140, flavorChart = null) {
+  function build(leaves, teas, stageWidth, stageHeight, carouselBottomY = 140, cabinetChart = null) {
     width = Math.max(320, safeNum(stageWidth, 960));
     height = Math.max(280, safeNum(stageHeight, 560));
     linksLayer?.selectAll("*").remove();
-    computeFlavorNetworkLayout(leaves, teas, flavorChart, carouselBottomY);
+    computeFlavorNetworkLayout(leaves, teas, cabinetChart, carouselBottomY);
   }
 
   return {

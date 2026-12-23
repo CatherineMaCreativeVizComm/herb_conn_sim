@@ -1,5 +1,4 @@
 import * as d3 from "d3";
-import gsap from "gsap";
 import {
   clamp,
   safeNum,
@@ -20,26 +19,12 @@ export function TeaListChart({ rootEl, onTeaHover, onTeaLeave }) {
   let height = 0;
   let carouselW = 0;
   let carouselH = 0;
-  let rollTween = null;
-  let isRolling = false;
   let isInteractive = false;
   let isHoverPaused = false;
   let isExternalPaused = false;
 
   const setDimmed = (predicate) =>
     track.selectAll("div.tea-credit-item").classed("is-dimmed", predicate);
-
-  function syncRollPlayState() {
-    if (!rollTween) return;
-    isRolling && !isHoverPaused && !isExternalPaused ? rollTween.play() : rollTween.pause();
-  }
-
-  function stopRoll() {
-    isRolling = false;
-    isHoverPaused = false;
-    isExternalPaused = false;
-    rollTween?.pause();
-  }
 
   function rectToAnchorPoint(svgNode, rect, wrapRect) {
     const clientX = rect.left + Math.min(rect.width * 0.35, 50);
@@ -48,13 +33,10 @@ export function TeaListChart({ rootEl, onTeaHover, onTeaLeave }) {
   }
 
   function build(teas, stageWidth, stageHeight) {
-    stopRoll();
-    rollTween?.kill();
-
     width = safeNum(stageWidth, 960);
     height = safeNum(stageHeight, 560);
-    carouselW = clamp(Math.min(width * 0.88, height * 0.2 * 5), 280, 1120);
-    carouselH = carouselW * 0.2;
+    carouselW = clamp(Math.min(width * 0.9, 1200), 320, 1200);
+    carouselH = clamp(height * 0.22, 88, 170);
 
     setCssVars(wrapNode, {
       "--carousel-w": `${carouselW}px`,
@@ -62,10 +44,7 @@ export function TeaListChart({ rootEl, onTeaHover, onTeaLeave }) {
     });
 
     const sortedTeas = [...(teas || [])].sort((a, b) => d3.ascending(a.name, b.name));
-    const rem = sortedTeas.length % 3;
-    const padded = rem === 0 ? sortedTeas : [...sortedTeas, ...sortedTeas.slice(0, 3 - rem)];
-
-    const loopItems = [...padded, ...padded].map((tea, idx) => ({
+    const staticItems = sortedTeas.map((tea, idx) => ({
       uid: `${tea.id || tea.name}-${idx}`,
       key: tea.name,
       name: tea.name,
@@ -74,7 +53,7 @@ export function TeaListChart({ rootEl, onTeaHover, onTeaLeave }) {
 
     const items = track
       .selectAll("div.tea-credit-item")
-      .data(loopItems, (d) => d.uid)
+      .data(staticItems, (d) => d.uid)
       .join((enter) => enter.append(() => cloneTemplate(rootEl, "#teaCreditItemTpl")));
 
     items.each(function (d) {
@@ -85,7 +64,6 @@ export function TeaListChart({ rootEl, onTeaHover, onTeaLeave }) {
       isHoverPaused = false;
       setDimmed(false);
       onTeaLeave?.();
-      syncRollPlayState();
     };
 
     items
@@ -94,7 +72,6 @@ export function TeaListChart({ rootEl, onTeaHover, onTeaLeave }) {
         event.stopPropagation();
         isExternalPaused = false;
         isHoverPaused = true;
-        syncRollPlayState();
         setDimmed((item) => item.key !== d.key);
         onTeaHover?.(this, d, event);
       })
@@ -106,15 +83,6 @@ export function TeaListChart({ rootEl, onTeaHover, onTeaLeave }) {
 
     wrap.on("mouseleave", () => {
       if (isInteractive && isHoverPaused) clearHoverState();
-    });
-
-    gsap.set(trackNode, { yPercent: 0 });
-    rollTween = gsap.to(trackNode, {
-      yPercent: -50,
-      ease: "none",
-      duration: Math.max(4, padded.length / 3) * 2.6,
-      repeat: -1,
-      paused: true,
     });
   }
 
@@ -149,7 +117,8 @@ export function TeaListChart({ rootEl, onTeaHover, onTeaLeave }) {
       return height;
     },
     get carouselBottomY() {
-      return CAROUSEL_TOP_OFFSET + carouselH;
+      const actualH = wrapNode?.getBoundingClientRect()?.height || carouselH;
+      return CAROUSEL_TOP_OFFSET + actualH;
     },
     build,
     getTeaAnchorInSvg(svgNode, teaName, hoveredEl = null) {
@@ -176,7 +145,6 @@ export function TeaListChart({ rootEl, onTeaHover, onTeaLeave }) {
     pauseAndHighlightTeas(teaKeySet) {
       if (isHoverPaused) return;
       isExternalPaused = true;
-      syncRollPlayState();
       const hasMatches = Boolean(teaKeySet?.size);
       setDimmed((d) => (hasMatches ? !teaKeySet.has(d.key) : true));
     },
@@ -184,7 +152,6 @@ export function TeaListChart({ rootEl, onTeaHover, onTeaLeave }) {
       if (!isExternalPaused) return;
       isExternalPaused = false;
       if (!isHoverPaused) setDimmed(false);
-      syncRollPlayState();
     },
     setStepHighlightTea(teaName) {
       if (!isHoverPaused && !isExternalPaused) {
@@ -205,19 +172,11 @@ export function TeaListChart({ rootEl, onTeaHover, onTeaLeave }) {
         isExternalPaused = false;
         setDimmed(false);
       }
-      if (op > 0.08) {
-        if (rollTween && !isRolling) {
-          isRolling = true;
-          syncRollPlayState();
-        }
-      } else {
-        stopRoll();
-      }
     },
     destroy() {
-      rollTween?.kill();
-      rollTween = null;
-      stopRoll();
+      isInteractive = false;
+      isHoverPaused = false;
+      isExternalPaused = false;
       track.selectAll("*").remove();
     },
   };

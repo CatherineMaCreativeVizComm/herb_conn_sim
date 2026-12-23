@@ -11,18 +11,15 @@ import {
   MAX_MORPH_P,
   PHASE_TO_BOX_ID,
 } from "./constants.js";
-
 import {
   clamp,
   toEnvUrl,
   getViewportSize,
   getStageBounds,
-  computePhotoHerbSide,
   setCssVars,
   bindImageFallback,
   setSvgLayerState,
   getHerbTeaUsagePct,
-  formatHerbTeaUsage,
   formatFormulaRatio,
   formatTeaNature,
   formatFlavorSummary,
@@ -36,12 +33,9 @@ import {
   resolveStepHighlightSets,
   computeTooltipPosition,
   computeDrawerTooltipAnchor,
-  computeFreeHerbCloudBoxes,
 } from "./utils.js";
-
 import { loadGraphDataset } from "./data_fetch.js";
 
-import { IntroTeaChart } from "./charts/IntroTeaChart.js";
 import { TeaListChart } from "./charts/TeaListChart.js";
 import { FlavorChart } from "./charts/FlavorChart.js";
 import { CabinetChart } from "./charts/CabinetChart.js";
@@ -51,7 +45,8 @@ import { RidgelineChart } from "./charts/RidgelineChart.js";
 
 gsap.registerPlugin(ScrollTrigger);
 
-const DRAWER_STAGES = new Set(["cabinetPlain", "cabinet", "flavor", "network"]);
+const DRAWER_STAGES = new Set(["cabinetPlain", "network", "flavor", "cabinet"]);
+const TEA_LIST_STAGES = new Set(["network", "flavor", "cabinet"]);
 
 function applyShadowStyles(shadowRoot, cssText) {
   if (typeof CSSStyleSheet !== "undefined" && "adoptedStyleSheets" in shadowRoot) {
@@ -65,23 +60,6 @@ function applyShadowStyles(shadowRoot, cssText) {
   shadowRoot.prepend(styleEl);
 }
 
-function loadImageAspect(url, fallback = 1.45) {
-  return new Promise((resolve) => {
-    if (!url || typeof Image === "undefined") {
-      resolve(fallback);
-      return;
-    }
-    const img = new Image();
-    img.onload = () => {
-      const ratio =
-        img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : fallback;
-      resolve(ratio);
-    };
-    img.onerror = () => resolve(fallback);
-    img.src = url;
-  });
-}
-
 export function createHerbConnVis(hostEl) {
   if (!hostEl) throw new Error("createHerbConnVis requires a host DOM element.");
 
@@ -90,7 +68,6 @@ export function createHerbConnVis(hostEl) {
   let els = {};
   let charts = {};
   let data = null;
-  let cabBkAspect = 1.45;
   let masterTl = null;
   let phaseProgressMap = new Map();
   let resizeTimer = null;
@@ -105,18 +82,15 @@ export function createHerbConnVis(hostEl) {
   const INITIAL_TL_STATE = {
     _hold: 0,
     morphP: 0,
-    phase: "f1_top",
+    phase: "between_cloud_cabinet",
     bgScale: 1,
-    circleRatio: 1,
-    herbImg: 1,
+    circleRatio: 0,
+    herbImg: 0,
     natureReveal: 0,
-    nonFeaturedHerb: 0,
-    introLabel: 1,
-    teaList: 0,
-    cabBk: 0,
-    intro: 1,
+    cabBk: 1,
     axes: 0,
     drawers: 1,
+    teaList: 0,
     netLinks: 0,
     beeswarm: 0,
     ridgeline: 0,
@@ -136,7 +110,6 @@ export function createHerbConnVis(hostEl) {
     sweetBitterHerbs: new Set(),
     teaNameById: new Map(),
     teaByName: new Map(),
-    freeCloudBoxes: new Map(),
   };
 
   // --------------------------------------------------------------------------
@@ -159,7 +132,7 @@ export function createHerbConnVis(hostEl) {
     charts.ridgeline?.clearHighlight();
   }
 
-function showTooltip(fields, x0, y0, boxW) {
+  function showTooltip(fields, x0, y0, boxW) {
     els.tooltip?.classed("is-drawer-card", false);
     els.ttDrawerCard?.classed("is-hidden", true);
     els.ttStandardBody?.classed("is-hidden", false);
@@ -177,14 +150,7 @@ function showTooltip(fields, x0, y0, boxW) {
     }
 
     const ttNode = els.tooltip?.node();
-    const { left, top } = computeTooltipPosition(
-      x0,
-      y0,
-      boxW,
-      state.width,
-      state.height,
-      ttNode
-    );
+    const { left, top } = computeTooltipPosition(x0, y0, boxW, state.width, state.height, ttNode);
     setCssVars(ttNode, {
       "--tt-x": `${left}px`,
       "--tt-y": `${top}px`,
@@ -197,7 +163,24 @@ function showTooltip(fields, x0, y0, boxW) {
     const ttNode = els.tooltip?.node();
     if (!ttNode) return;
 
-    // Reset visibility briefly when jumping between squares so the drawer slide-up animation replays cleanly
+    // Fallback gracefully if HTML still uses standard tooltip markup without #ttDrawerCard
+    if (!els.ttDrawerCard || els.ttDrawerCard.empty()) {
+      const pctStr = getHerbTeaUsagePct(herbData, data?.teas?.length || 0);
+      const cleanFlavors = sanitizeFlavors(herbData.flavors);
+      showTooltip(
+        {
+          title: herbData.englat,
+          usage: `${pctStr}% of tea use ${herbData.englat}`,
+          nature: `${herbData.nature || "neutral"} nature`,
+          flavor: `${cleanFlavors.length ? cleanFlavors.join(" · ") : "sweet"} flavor`,
+        },
+        x0,
+        y0,
+        side
+      );
+      return;
+    }
+
     els.tooltip.classed("is-visible", false).classed("is-drawer-card", true);
     els.ttStandardBody?.classed("is-hidden", true);
     els.ttDrawerCard?.classed("is-hidden", false);
@@ -229,13 +212,14 @@ function showTooltip(fields, x0, y0, boxW) {
       "--tt-shift-x": shiftX,
     });
 
-    // Force reflow so the upward drawer slide transition triggers smoothly on every square
     void ttNode.offsetWidth;
     els.tooltip.classed("is-visible", true);
   }
 
   function onCarouselTeaEnter(itemEl, d) {
-    if (resolveActiveStage(tlState.morphP) !== "network") return;
+    const stage = resolveActiveStage(tlState.morphP);
+    if (!TEA_LIST_STAGES.has(stage)) return;
+
     hoveredNetworkHerbKey = null;
     hoveredCarouselTeaKey = d.key;
     hoveredCarouselItemEl = itemEl;
@@ -253,10 +237,10 @@ function showTooltip(fields, x0, y0, boxW) {
     renderFrame();
   }
 
-function onHerbEnter(nodeEl, d) {
+  function onHerbEnter(nodeEl, d) {
     const stage = resolveActiveStage(tlState.morphP);
     if (!DRAWER_STAGES.has(stage)) return;
-    if (stage === "network" && hoveredCarouselTeaKey) return;
+    if (TEA_LIST_STAGES.has(stage) && hoveredCarouselTeaKey) return;
 
     const g = d3.select(nodeEl);
     const x0 = Number(g.attr("data-cur-x0") ?? 0);
@@ -265,7 +249,8 @@ function onHerbEnter(nodeEl, d) {
 
     showDrawerCardTooltip(d.data, x0, y0, side);
 
-    if (stage === "network") {
+    // Whenever the tea list is showing (Frames 2, 3, and 4), connect the hovered herb to its teas!
+    if (TEA_LIST_STAGES.has(stage)) {
       hoveredNetworkHerbKey = d.data.englat;
       const connectedTeaSet = new Set(d.data.teas || []);
       charts.teaList.pauseAndHighlightTeas(connectedTeaSet);
@@ -310,27 +295,22 @@ function onHerbEnter(nodeEl, d) {
   }
 
   // --------------------------------------------------------------------------
-  // Scrollytelling Card Positioning (Natural Bottom -> Top Sliding)
+  // Scrollytelling Card Positioning
   // --------------------------------------------------------------------------
 
-function positionScrollyBoxes() {
+  function positionScrollyBoxes() {
     if (!els.trackEl || !phaseProgressMap.size) return;
-
     const { vh } = getViewportSize();
-    const trackH = els.trackEl.offsetHeight || vh * 24.5;
+    const trackH = els.trackEl.offsetHeight || vh * 16;
     const scrollDist = Math.max(1, trackH - vh);
 
     phaseProgressMap.forEach((progress, phase) => {
       const boxId = PHASE_TO_BOX_ID[phase];
       const boxEl = boxId ? shadowRoot.querySelector(`#${boxId}`) : null;
       if (!boxEl) return;
-
-      const viewportAnchorY = phase === "f1_top" ? vh * 0.22 : vh * 0.5;
-      const rawTop = progress * scrollDist + viewportAnchorY;
+      const rawTop = progress * scrollDist + vh * 0.5;
       const halfBoxH = (boxEl.offsetHeight || 120) * 0.5 + 24;
-      const clampedTop = clamp(rawTop, halfBoxH, trackH - halfBoxH);
-
-      boxEl.style.top = `${clampedTop}px`;
+      boxEl.style.top = `${clamp(rawTop, halfBoxH, trackH - halfBoxH)}px`;
     });
   }
 
@@ -349,7 +329,8 @@ function positionScrollyBoxes() {
       .classed("is-step-highlighted", (t) => Boolean(activeTeaKey && t.key === activeTeaKey))
       .classed("is-step-dimmed", (t) => Boolean(activeTeaKey && t.key !== activeTeaKey));
 
-    if (activeStage === "network") {
+    // Active connection network logic across ALL frames where the tea list is visible (Frames 2, 3, 4)
+    if (TEA_LIST_STAGES.has(activeStage)) {
       if (hoveredCarouselTeaKey) {
         const tea = state.teaByName.get(hoveredCarouselTeaKey);
         const herbSet = new Set((tea?.formula || []).map((f) => f.englat));
@@ -374,10 +355,11 @@ function positionScrollyBoxes() {
       }
 
       charts.network.clearHighlight();
-      return { focusedHerbs: null, showNetHerbNames: false };
+      return { focusedHerbs: activeHerbSet || null, showNetHerbNames: false };
     }
 
     charts.teaList?.setStepHighlightTea(null);
+    charts.network?.clearHighlight();
     return { focusedHerbs: activeHerbSet || null, showNetHerbNames: false };
   }
 
@@ -390,7 +372,7 @@ function positionScrollyBoxes() {
 
     if (!activeStage) hideHoverGuides();
 
-    p >= 5.1 && p <= 6.9 ? charts.beeswarm.wake(0.12) : charts.beeswarm.sleep();
+    p >= 3.1 && p <= 4.9 ? charts.beeswarm.wake(0.12) : charts.beeswarm.sleep();
 
     const { width, height, cabinetShiftX } = interpolateStageSize(p, charts);
     state.width = width;
@@ -405,11 +387,7 @@ function positionScrollyBoxes() {
       .attr("height", bkBox.height);
     setSvgLayerState(els.cabBkImg, tlState.cabBk);
 
-    els.svg
-      .attr("viewBox", `0 0 ${width} ${height}`)
-      .attr("width", width)
-      .attr("height", height);
-
+    els.svg.attr("viewBox", `0 0 ${width} ${height}`).attr("width", width).attr("height", height);
     els.defs
       ?.select("#herbNodeClipRect")
       .attr("rx", 0.5 * tlState.circleRatio)
@@ -418,11 +396,13 @@ function positionScrollyBoxes() {
     const drawersOp = tlState.drawers * bg;
     const drawersInteractive = bg > 0.65 && drawersOp > 0.2 && DRAWER_STAGES.has(activeStage);
 
+    const teaListActive = TEA_LIST_STAGES.has(activeStage);
+    const teaListOp = tlState.teaList * bg;
+
     setSvgLayerState(els.drawerLayer, drawersOp, drawersInteractive);
     charts.flavor.setVisibility(tlState.axes * bg);
-    charts.intro.setVisibility(tlState.intro * bg);
-    charts.teaList.setVisibility(tlState.teaList * bg, activeStage === "network");
-    charts.network.setVisibility(tlState.netLinks * bg, activeStage === "network");
+    charts.teaList.setVisibility(teaListOp, teaListActive);
+    charts.network.setVisibility(tlState.netLinks * bg, teaListActive);
     charts.beeswarm.setVisibility(tlState.beeswarm * bg, activeStage === "beeswarm");
     charts.ridgeline.setVisibility(tlState.ridgeline * bg, activeStage === "ridgeline");
     charts.ridgeline.setRiseProgress(tlState.rise);
@@ -433,16 +413,10 @@ function positionScrollyBoxes() {
     const netLabelItems = [];
     const sqrTexOp = clamp(1 - tlState.herbImg, 0, 1);
 
-    if (p < 5.95) {
+    if (p < 4.2) {
       els.drawerLayer.selectAll("g.herb-drawer").each(function (d) {
         const key = d.data.englat;
-        const { x0, y0, side, introBox, isFeaturedInIntro } = interpolateHerbBox(
-          p,
-          key,
-          charts,
-          cabinetShiftX,
-          state.freeCloudBoxes
-        );
+        const { x0, y0, side } = interpolateHerbBox(p, key, charts, cabinetShiftX);
         const cornerR = side * 0.5 * tlState.circleRatio;
         const cx = x0 + side * 0.5;
         const cy = y0 + side * 0.5;
@@ -451,10 +425,11 @@ function positionScrollyBoxes() {
         const hasFocus = Boolean(focusedHerbs?.size);
         const isFocused = hasFocus && focusedHerbs.has(key);
         const isDimmed = hasFocus && !isFocused;
-        const dimMult = isDimmed ? (activeStage === "network" ? 0.18 : 0.26) : 1;
-        const nodeOp = (isFeaturedInIntro ? 1 : tlState.nonFeaturedHerb) * bg * dimMult;
+        const dimMult = isDimmed ? (teaListActive ? 0.18 : 0.26) : 1;
+        const nodeOp = bg * dimMult;
+        // Keep all herb squares hoverable across tea-list stages even when a step highlight dims non-matching herbs
         const allowPointer =
-          drawersInteractive && (activeStage === "network" || (!isDimmed && nodeOp > 0.15));
+          drawersInteractive && (teaListActive || (!isDimmed && nodeOp > 0.15));
 
         const g = d3
           .select(this)
@@ -498,23 +473,6 @@ function positionScrollyBoxes() {
           .attr("width", side)
           .attr("height", side);
 
-        let introLbl = g.select(".intro-herb-label");
-        const showIntroLbl = isFeaturedInIntro && tlState.introLabel > 0.02;
-        if (showIntroLbl) {
-          const pl = introBox.placement || { anchorSide: "right", x: side + 5, y: side * 0.5 };
-          if (introLbl.empty()) introLbl = g.append("text").attr("class", "intro-herb-label");
-          introLbl
-            .classed("is-hidden", false)
-            .classed("intro-herb-label-left", pl.anchorSide === "left")
-            .classed("intro-herb-label-right", pl.anchorSide === "right")
-            .attr("opacity", tlState.introLabel)
-            .attr("x", pl.x)
-            .attr("y", pl.y)
-            .text(key);
-        } else if (!introLbl.empty()) {
-          introLbl.classed("is-hidden", true);
-        }
-
         if (showNetHerbNames && isFocused) netLabelItems.push({ key, x: cx, y: y0 - 4 });
       });
     }
@@ -528,21 +486,17 @@ function positionScrollyBoxes() {
       .attr("y", (d) => d.y)
       .text((d) => d.key);
 
-    if (p > 4) {
-      charts.network.teaNodes.forEach((tn) => {
-        curTeaCenters.set(tn.key, interpolateTeaCenter(p, tn, charts));
-      });
-      if (p < 5.95) charts.network.syncPositions(curHerbCenters);
-      if (p > 5.02 && p < 6.98) charts.beeswarm.syncPositions(curTeaCenters);
-      if (p > 6.02) charts.ridgeline.syncPositions(curTeaCenters);
+    if (p > 0.5) {
+      charts.network.teaNodes.forEach((tn) =>
+        curTeaCenters.set(tn.key, interpolateTeaCenter(p, tn, charts))
+      );
+      if (p < 4.2) charts.network.syncPositions(curHerbCenters);
+      if (p > 3.0 && p < 4.95) charts.beeswarm.syncPositions(curTeaCenters);
+      if (p > 4.0) charts.ridgeline.syncPositions(curTeaCenters);
     }
   }
 
-  // --------------------------------------------------------------------------
-  // GSAP Master Timeline (8 Direct Stops: 0..7, No Transitional Pause Frames)
-  // --------------------------------------------------------------------------
-
-function buildMasterTimeline() {
+  function buildMasterTimeline() {
     const prevProgress = masterTl?.scrollTrigger ? masterTl.scrollTrigger.progress : 0;
     masterTl?.scrollTrigger?.kill();
     masterTl?.kill();
@@ -566,12 +520,15 @@ function buildMasterTimeline() {
     const labelToPhase = [];
 
     const hold = (label, phase, dur = 1.5) => {
+      // Skip registering holds whose text boxes aren't present in herbconn.html
+      const boxId = PHASE_TO_BOX_ID[phase];
+      const hasBox = boxId && shadowRoot.querySelector(`#${boxId}`);
       const half = dur * 0.5;
       tl.set(tlState, { phase })
         .to(tlState, { _hold: "+=0.5", duration: half })
         .addLabel(label)
         .to(tlState, { _hold: "+=0.5", duration: half });
-      labelToPhase.push([label, phase]);
+      if (hasBox) labelToPhase.push([label, phase]);
     };
 
     const morph = (vars, dur = 1.3, midLabel = null, midPhase = null) => {
@@ -583,85 +540,87 @@ function buildMasterTimeline() {
         duration: dur,
       });
       if (midLabel && midPhase) {
-        tl.addLabel(midLabel, tweenPos + dur * 0.5);
-        labelToPhase.push([midLabel, midPhase]);
+        const boxId = PHASE_TO_BOX_ID[midPhase];
+        if (boxId && shadowRoot.querySelector(`#${boxId}`)) {
+          tl.addLabel(midLabel, tweenPos + dur * 0.5);
+          labelToPhase.push([midLabel, midPhase]);
+        }
       }
       return tl;
     };
 
-    // Stop 0: Intro
-    hold("stop_f1", "f1_top", 1.5);
+    // Frame 1 (morphP = 0): Frequency Cabinet (plain, 3:2 cabinet bg ON, tea list OFF)
+    hold("stop_freq_cab_1", "between_cloud_cabinet", 1.6);
+    if (PHASE_TO_BOX_ID.between_cloud_cabinet_2 && shadowRoot.querySelector(`#${PHASE_TO_BOX_ID.between_cloud_cabinet_2}`)) {
+      hold("stop_freq_cab_2", "between_cloud_cabinet_2", 1.6);
+    }
 
-    // Stop 1: Tea Carousel + Free Herb Cloud
-    morph({ morphP: 1, intro: 0, introLabel: 0, nonFeaturedHerb: 1, teaList: 1 }, 1.2);
-    hold("stop_tealist", "f_tealist_top", 1.8);
+    // Frame 2 (morphP = 1): Circle Network (cabinet & 3:2 bg stay put, tea list + network links ON)
+    morph({ morphP: 1, cabBk: 1, teaList: 1, netLinks: 1 }, 1.3);
+    hold("stop_net_top", "f4_top", 1.5);
+    hold("stop_net_141", "f4_tea_141", 1.5);
+    hold("stop_net_17", "f4_tea_17", 1.5);
 
-    // Stop 2: Cabinet View 1 — Plain 1x1..4x4 Frequency Squares (2 text boxes)
+    // Frame 3 (morphP = 2): Flavor Chart (3:2 cabinet bg fades out, flavor layout + axes ON, tea list + network links STAY ON)
     morph(
-      {
-        morphP: 2,
-        teaList: 0,
-        cabBk: 1,
-        circleRatio: 0,
-        herbImg: 0,
-        natureReveal: 0,
-      },
-      1.3
-    );
-    hold("stop_cab_plain_1", "between_cloud_cabinet", 1.6);
-    hold("stop_cab_plain_2", "between_cloud_cabinet_2", 1.6);
-
-    // Stop 3: Cabinet View 2 — Nature Colors Reveal + Highlights (4 text boxes)
-    morph({ morphP: 3, natureReveal: 1 }, 1.0);
-    hold("stop_f3_top", "f3_top", 1.5);
-    hold("stop_f3_top20", "f3_top20", 1.6);
-    hold("stop_f3_mid", "f3_between_20_1", 1.6);
-    hold("stop_f3_top1", "f3_top1", 1.6);
-
-    // Stop 4: Flavor Bricks (transitional text box slides during Cabinet -> Flavor morph, then 4 text boxes)
-    morph(
-      { morphP: 4, cabBk: 0, axes: 1 },
-      1.8,
+      { morphP: 2, cabBk: 0, netLinks: 1, teaList: 1, axes: 1 },
+      1.5,
       "trans_cf",
       "between_cabinet_flavor"
     );
-    hold("stop_f2_top", "f2_top", 1.5);
-    hold("stop_f2_mid1", "f2_mid_1", 1.5);
-    hold("stop_f2_mid2", "f2_mid_2", 1.5);
-    hold("stop_f2_sb", "f2_sweet_bitter", 1.8);
+    hold("stop_flavor_top", "f2_top", 1.5);
+    if (PHASE_TO_BOX_ID.f2_mid_1 && shadowRoot.querySelector(`#${PHASE_TO_BOX_ID.f2_mid_1}`)) {
+      hold("stop_flavor_m1", "f2_mid_1", 1.5);
+    }
+    if (PHASE_TO_BOX_ID.f2_mid_2 && shadowRoot.querySelector(`#${PHASE_TO_BOX_ID.f2_mid_2}`)) {
+      hold("stop_flavor_m2", "f2_mid_2", 1.5);
+    }
+    hold("stop_flavor_sb", "f2_sweet_bitter", 1.6);
 
-    // Stop 5: Separated Cabinet Network + Interactive Tea Carousel
-    morph({ morphP: 5, axes: 0, teaList: 1, netLinks: 1 }, 1.3);
-    hold("stop_f4_top", "f4_top", 1.5);
-    hold("stop_f4_141", "f4_tea_141", 1.6);
-    hold("stop_f4_17", "f4_tea_17", 1.6);
+    // Frame 4 (morphP = 3): Nature Colors on Flavor Arrangement (tea list + network links STAY ON)
+    morph({ morphP: 3, natureReveal: 1, netLinks: 1, teaList: 1 }, 1.2);
+    hold("stop_nat_top", "f3_top", 1.5);
+    hold("stop_nat_20", "f3_top20", 1.5);
+    if (PHASE_TO_BOX_ID.f3_between_20_1 && shadowRoot.querySelector(`#${PHASE_TO_BOX_ID.f3_between_20_1}`)) {
+      hold("stop_nat_mid", "f3_between_20_1", 1.5);
+    }
+    hold("stop_nat_1", "f3_top1", 1.5);
 
-    // Stop 6: Direct Morph -> Donut Beeswarm (transitional text slides during morph, then 4 text boxes)
+    // Frame 5 (morphP = 4): Donut Beeswarm (tea list & network links OFF)
     morph(
-      { morphP: 6, teaList: 0, netLinks: 0, drawers: 0, beeswarm: 1 },
-      2.0,
+      { morphP: 4, axes: 0, teaList: 0, netLinks: 0, drawers: 0, beeswarm: 1 },
+      1.8,
       "trans_nd",
       "between_network_donut"
     );
-    hold("stop_f5_top", "f5_top", 1.5);
-    hold("stop_f5_141", "f5_tea_141", 1.6);
-    hold("stop_f5_extra1", "f5_extra_1", 1.5);
-    hold("stop_f5_extra2", "f5_extra_2", 1.5);
+    hold("stop_donut_top", "f5_top", 1.5);
+    hold("stop_donut_141", "f5_tea_141", 1.5);
+    if (PHASE_TO_BOX_ID.f5_extra_1 && shadowRoot.querySelector(`#${PHASE_TO_BOX_ID.f5_extra_1}`)) {
+      hold("stop_donut_ex1", "f5_extra_1", 1.5);
+    }
+    if (PHASE_TO_BOX_ID.f5_extra_2 && shadowRoot.querySelector(`#${PHASE_TO_BOX_ID.f5_extra_2}`)) {
+      hold("stop_donut_ex2", "f5_extra_2", 1.5);
+    }
 
-    // Stop 7: Direct Morph -> Ridgeline Smoke Plumes (transitional text slides during morph, then 4 text boxes)
+    // Frame 6 (morphP = 5): Ribbon / Ridgeline (tea list & network links OFF)
     morph(
-      { morphP: 7, beeswarm: 0, ridgeline: 1, rise: 1 },
-      2.0,
+      { morphP: 5, beeswarm: 0, ridgeline: 1, rise: 1 },
+      1.8,
       "trans_dr",
       "between_donut_ribbon"
     );
-    hold("stop_f6_top", "f6_top", 1.5);
-    hold("stop_f6_extra1", "f6_extra_1", 1.5);
-    hold("stop_f6_extra2", "f6_extra_2", 1.5);
-    hold("stop_f6_extra3", "f6_extra_3", 1.5);
+    hold("stop_ribbon_top", "f6_top", 1.5);
+    if (PHASE_TO_BOX_ID.f6_extra_1 && shadowRoot.querySelector(`#${PHASE_TO_BOX_ID.f6_extra_1}`)) {
+      hold("stop_ribbon_ex1", "f6_extra_1", 1.5);
+    }
+    if (PHASE_TO_BOX_ID.f6_extra_2 && shadowRoot.querySelector(`#${PHASE_TO_BOX_ID.f6_extra_2}`)) {
+      hold("stop_ribbon_ex2", "f6_extra_2", 1.5);
+    }
+    if (PHASE_TO_BOX_ID.f6_extra_3 && shadowRoot.querySelector(`#${PHASE_TO_BOX_ID.f6_extra_3}`)) {
+      hold("stop_ribbon_ex3", "f6_extra_3", 1.5);
+    }
 
     masterTl = tl;
-
     const totalDur = tl.duration() || 1;
     phaseProgressMap = new Map(
       labelToPhase.map(([label, phase]) => [phase, (tl.labels[label] ?? 0) / totalDur])
@@ -672,10 +631,6 @@ function buildMasterTimeline() {
     if (prevProgress > 0) masterTl.progress(prevProgress);
     renderFrame();
   }
-
-  // --------------------------------------------------------------------------
-  // DOM Wiring, Charts & Lifecycle
-  // --------------------------------------------------------------------------
 
   function initDOM(ctnEl) {
     const ctn = d3.select(ctnEl);
@@ -691,15 +646,14 @@ function buildMasterTimeline() {
       .attr("id", "herbNodeClipRect")
       .attr("width", 1)
       .attr("height", 1)
-      .attr("rx", 0.5)
-      .attr("ry", 0.5);
+      .attr("rx", 0)
+      .attr("ry", 0);
 
-    const introLayer = svg.append("g").attr("class", "intro-teas-layer");
     const axesLayer = svg.append("g").attr("class", "flavor-axes-layer is-hidden");
     const cabinetBgLayer = svg.append("g").attr("class", "cabinet-bg-layer");
     const cabBkImg = cabinetBgLayer
       .append("image")
-      .attr("class", "cabinet-bk-img is-hidden")
+      .attr("class", "cabinet-bk-img")
       .attr("preserveAspectRatio", "xMidYMid meet");
 
     const drawerLayer = svg.append("g").attr("class", "cabinet-drawer-layer");
@@ -714,7 +668,6 @@ function buildMasterTimeline() {
       trackEl: shadowRoot.querySelector("#scrollyTrack"),
       svg,
       defs,
-      introLayer,
       axesLayer,
       linksLayer,
       networkLabelsLayer,
@@ -724,7 +677,7 @@ function buildMasterTimeline() {
       beeswarmLayer,
       ridgelineLayer,
       textBoxes: d3.select(shadowRoot).selectAll(".frame-textbox"),
-tooltip,
+      tooltip,
       ttDrawerCard: tooltip.select("#ttDrawerCard"),
       ttHerbImg: tooltip.select("#ttHerbImg"),
       ttDrawerUsage: tooltip.select("#ttDrawerUsage"),
@@ -754,23 +707,14 @@ tooltip,
       onTeaLeave: () => hideHoverGuides(),
     });
 
-    charts.intro = IntroTeaChart({
-      rootEl: shadowRoot,
-      defs: els.defs,
-      introLayer: els.introLayer,
-    });
     charts.teaList = TeaListChart({
       rootEl: shadowRoot,
       onTeaHover: (itemEl, d) => onCarouselTeaEnter(itemEl, d),
       onTeaLeave: () => onCarouselTeaLeave(),
     });
     charts.cabinet = CabinetChart();
-    charts.flavor = FlavorChart({
-      axesLayer: els.axesLayer,
-    });
-    charts.network = CircleNetworkChart({
-      linksLayer: els.linksLayer,
-    });
+    charts.flavor = FlavorChart({ axesLayer: els.axesLayer });
+    charts.network = CircleNetworkChart({ linksLayer: els.linksLayer });
     charts.beeswarm = NetworkChart({
       defs: els.defs,
       beeswarmLayer: els.beeswarmLayer,
@@ -787,27 +731,12 @@ tooltip,
   function rebuildAll() {
     if (!data || !els.drawerLayer) return;
 
-    // Centered responsive stage: width <= min(90vw, 1800px), height <= 80vh
     const { width: stageW, height: stageH } = getStageBounds();
-    const photoHerbSide = computePhotoHerbSide(stageW, stageH);
-
-    // 1. CabinetChart preserves full 1x1..4x4 frequency square encoding!
-    const leaves = charts.cabinet.build(
-      data.herbs,
-      stageW,
-      stageH,
-      state.minVal,
-      state.maxVal,
-      cabBkAspect
-    );
+    const leaves = charts.cabinet.build(data.herbs, stageW, stageH, state.minVal, state.maxVal);
 
     if (URLS.cabBk) els.cabBkImg?.attr("href", toEnvUrl(URLS.cabBk));
     const sqrTexHref = toEnvUrl(URLS.cabSqr);
 
-    // 2. Intro & Free Cloud use the bigger circular photo node size (`photoHerbSide`)
-    charts.intro.build(leaves, data.teas, stageW, stageH, photoHerbSide);
-
-    // 3. FlavorChart preserves the exact 1x1..4x4 cabinet frequency square sizes
     charts.flavor.build(
       leaves,
       stageW,
@@ -817,24 +746,14 @@ tooltip,
       charts.cabinet.cell,
       charts.cabinet.gap
     );
-
     charts.teaList.build(data.teas, stageW, stageH);
-    state.freeCloudBoxes = computeFreeHerbCloudBoxes(
-      leaves,
-      stageW,
-      stageH,
-      charts.teaList.carouselBottomY,
-      photoHerbSide
-    );
-
-    // 4. Network preserves the 1x1..4x4 frequency square encoding from FlavorChart
     charts.network.build(
       leaves,
       data.teas,
       stageW,
       stageH,
       charts.teaList.carouselBottomY,
-      charts.flavor
+      charts.cabinet
     );
     charts.beeswarm.build(leaves, data.teas, stageW, stageH);
     charts.ridgeline.build(leaves, data.teas, stageW, stageH);
@@ -921,21 +840,15 @@ tooltip,
     if (onResize) window.removeEventListener("resize", onResize);
   }
 
-  async function mount() {
+async function mount() {
     shadowRoot.innerHTML = herbconnHTML;
     applyShadowStyles(shadowRoot, herbconnCSS);
 
-    if (hostEl.parentNode && typeof MutationObserver !== "undefined") {
-      observer = new MutationObserver(() => !hostEl.isConnected && destroy());
-      observer.observe(hostEl.parentNode, { childList: true });
+    if (URLS.bkTxt) {
+      setCssVars(hostEl, { "--bk-txt-url": `url("${toEnvUrl(URLS.bkTxt)}")` });
     }
 
-    const [graphData, loadedAspect] = await Promise.all([
-      loadGraphDataset(toEnvUrl(URLS.csv)),
-      loadImageAspect(toEnvUrl(URLS.cabBk), 1.45),
-    ]);
-    cabBkAspect = loadedAspect;
-
+    const graphData = await loadGraphDataset(toEnvUrl(URLS.csv));
     if (!destroyed && graphData?.herbs.length) initVisualization(graphData);
   }
 
